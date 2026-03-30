@@ -1,0 +1,51 @@
+config {
+    type:'incremental',
+    schema:'silverganesh',
+    name:'silvertransformed'
+
+}
+
+SELECT
+  store_id,
+  product_id,
+  product_name,
+
+  SAFE_CAST(quantity AS INT64) AS quantity,
+  SAFE_CAST(price AS FLOAT64) AS price,
+
+  DATE(TIMESTAMP(sale_timestamp)) AS sale_date,
+
+  SAFE_CAST(quantity AS FLOAT64) * SAFE_CAST(price AS FLOAT64) AS total_amount,
+  REGEXP_EXTRACT(_FILE_NAME, r'[^/]+$') AS rawdatatable
+
+FROM ${ref("externalretailrawtable")}
+
+WHERE
+  product_id IS NOT NULL
+  AND product_name IS NOT NULL
+  AND SAFE_CAST(quantity AS INT64) > 0
+  AND SAFE_CAST(price AS FLOAT64) > 0 
+    ${when(incremental(), `
+    AND DATE(TIMESTAMP(sale_timestamp)) > (
+      SELECT MAX(sale_date) FROM ${self()}
+    )
+  `)}
+
+  post_operations {
+  INSERT INTO silverganesh.silver_audit (
+    file_name,
+    records_inserted,
+    processing_date,
+    validation_flag
+  )
+  SELECT
+    rawdatatable,
+    COUNT(*) AS records_inserted,
+    CURRENT_TIMESTAMP(),
+    'SUCCESS'
+  FROM ${self()}
+  WHERE rawdatatable NOT IN (
+    SELECT file_name FROM silverganesh.silver_audit
+  )
+  GROUP BY rawdatatable;
+}

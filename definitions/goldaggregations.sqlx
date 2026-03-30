@@ -1,0 +1,36 @@
+config {
+    type:'incremental',
+    name:'goldaggregations',
+    schema:'goldganesh'
+}
+
+
+SELECT
+  sale_date,
+  store_id,
+
+  SUM(total_amount) AS total_sales_amount,
+  SUM(quantity) AS total_quantity_sold,
+  COUNT(DISTINCT product_id) AS unique_products_sold
+
+FROM ${ref("silvertransformed")}
+where 1=1
+ ${when(incremental(), `
+  AND sale_date > (
+    SELECT MAX(sale_date) FROM ${self()}
+  )
+`)}
+
+GROUP BY
+  sale_date,
+  store_id
+ORDER BY
+  sale_date,
+  store_id
+
+post_operations {
+insert into goldganesh.gold_audit(total_rows,dateoffiles,
+  status,
+  processing_timestamp) select count(*),sale_date,'success',CURRENT_TIMESTAMP() from ${self()}
+   where sale_date =current_Date()-1 group by sale_date
+}
